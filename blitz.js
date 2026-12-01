@@ -1,0 +1,937 @@
+'use strict';
+
+const rpcBase = 'https://jemiaglhjwyagfzmirdb.supabase.co/rest/v1/rpc/';
+const key = 'sb_publishable_xFvS0OaLqhfnal1-IEa6lw_vLkzdxaJ';
+const storageKey = 'catio-blitz-v2-session';
+const byId = id => document.getElementById(id);
+const content = byId('content');
+const nav = byId('nav');
+const passphraseDialog = byId('confirm-passphrase');
+const passphraseForm = byId('confirm-passphrase-form');
+const protectedActions = {
+  farkle_cancel:'Cancel this Farkle game',
+  farkle_delete:'Remove this completed Farkle game from History and the leaderboards',
+  approve:'Change this player’s account status',
+  issue_invite:'Create a registration invitation',
+  issue_code:'Create a passphrase recovery code',
+  delete_game:'Permanently delete this game and remove its results from the leaderboard',
+};
+let pendingConfirmation;
+const notice = message => { byId('notice').textContent = message; };
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+let token = sessionStorage.getItem(storageKey);
+let state;
+let page = 'Play';
+let selectedProfile;
+let profileFrom;
+let authPage = 'login';
+let busy = false;
+let pendingRead;
+let displayed;
+const drafts = new Map();
+const rematches = new Map();
+const photoEdits = new WeakMap();
+const viewedGameKey = 'catio-blitz-viewed-game';
+const deckPacks = {
+  green: {name:'Original Green',decks:['red-carriage','green-pump','blue-plow','yellow-pail']},
+  blue: {name:'Blue Expansion',decks:['red-plow','green-pail','blue-pump','yellow-carriage']},
+  purple: {name:'Purple Expansion',decks:['orange-hat','navy-wheelbarrow','pink-watering_can','purple-butter_churn']},
+};
+const deckColors = {red:'Red',blue:'Blue',green:'Green',yellow:'Yellow',orange:'Orange',navy:'Navy blue',pink:'Pink',purple:'Purple'};
+const deckSymbols = {
+  carriage:['Carriage','M3 10h14l-2 6H5zm12 2 5-5M6 18a2 2 0 1 0 0 .1m10-.1a2 2 0 1 0 0 .1'],
+  pump:['Pump','M6 21h12M10 21V5h4v16M8 5h8l4 4m-6 1H7l-3 3v3'],
+  plow:['Plow','M3 4l7 10m-2 1 11-5-4 10H5zm7-3 4-7 3 2'],
+  pail:['Pail','M5 9h14l-2 12H7zm2 0V7a5 5 0 0 1 10 0v2'],
+  hat:['Hat','M3 16h18M6 16l2-8 4 1 4-1 2 8M8 13h8'],
+  wheelbarrow:['Wheelbarrow','m3 8 3 8h10l2-5-15-3m14 5 4-4M9 16l-2 4m8-4 3 4m-2-1a2 2 0 1 0 4 0 2 2 0 1 0-4 0'],
+  watering_can:['Watering can','M8 10h10v10H8zm10 2h3v5h-3M8 13 3 8 2 9l6 8m2-7V6h6v4'],
+  butter_churn:['Butter churn','M7 8h10l-1 13H8zm-1 0h12M12 8V3m-3 0h6M8 13h8m-8 4h8'],
+};
+
+const gameLink = new URLSearchParams(location.search);
+let openLinkedGame = gameLink.has('game');
+
+function shareGameButton(type,id) {
+  return actionButton('Share game','share_game',`data-game-type="${type}" data-id="${escape(id)}"`);
+}
+
+async function shareGame(type,id) {
+  const game = (type === 'farkle' ? state.farkle_games : state.games)
+    .find(item => item.id === id && item.status === 'active');
+  if (!game) return notice('This game is no longer active.');
+  const url = new URL('/',location.origin);
+  url.searchParams.set('game',type);
+  url.searchParams.set('id',id);
+  const title = type === 'farkle' ? 'Farkle' : 'Dutch Blitz';
+  try {
+    if (navigator.share) {
+      await navigator.share({title:'Catio Game Room',text:`${title} has started. Join the game!`,url:url.href});
+      return;
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(url.href);
+    notice('Game link copied.');
+  } catch {
+    prompt('Copy this game link',url.href);
+  }
+}
+
+function routeLinkedGame(next) {
+  if (!openLinkedGame) return;
+  openLinkedGame = false;
+  const type = gameLink.get('game');
+  const id = gameLink.get('id');
+  if (type !== 'farkle' && type !== 'blitz') return;
+  if (!gameLink.has('id')) {
+    page = type === 'farkle' ? 'Farkle' : 'Play';
+    return;
+  }
+  const games = type === 'farkle' ? next.farkle_games : next.games;
+  const game = games.find(item => item.id === id && ['active','completed'].includes(item.status));
+  if (!game) {
+    notice('The linked game is unavailable.');
+    return;
+  }
+  page = type === 'farkle' ? 'Farkle' : 'Play';
+  sessionStorage.setItem(type === 'farkle' ? farkleViewedKey : viewedGameKey,id);
+}
+
+async function rpc(action, data = {}) {
+  const endpoint = action.startsWith('farkle_') ? 'catio_farkle' : {state:'catio_room_state',photo:'catio_profile_photo',start:'catio_start_with_decks',finish:'catio_end_game',cancel:'catio_end_game',delete_game:'catio_delete_game',deck:'catio_set_deck'}[action] ?? 'catio_v2';
+  const response = await fetch(rpcBase + endpoint, {
+    method: 'POST',
+    headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action:['state','photo','start','delete_game','deck'].includes(action) ? undefined : action, data:action === 'state' ? undefined : data, session_token:token }),
+    signal: AbortSignal.timeout(12000),
+    cache: 'no-store',
+  });
+  const result = await response.json();
+  if (!response.ok || result.error) {
+    throw Error(result.error || (result.code === 'P0001' ? result.message : 'The server could not save or load this request.'));
+  }
+  return result;
+}
+
+function clearSession() {
+  if (passphraseDialog.open) passphraseDialog.close();
+  token = null;
+  state = undefined;
+  displayed = undefined;
+  selectedProfile = undefined;
+  profileFrom = undefined;
+  sessionStorage.removeItem(storageKey);
+  sessionStorage.removeItem(viewedGameKey);
+  sessionStorage.removeItem(farkleViewedKey);
+  if (shareDialog.open) shareDialog.close();
+  drafts.clear();
+  rematches.clear();
+  awardEvents = [];
+  byId('award-announcement').replaceChildren();
+  byId('sync').textContent = '';
+  authPage = 'login';
+  render();
+}
+
+async function sync(force = false) {
+  if (!token || (!force && (busy || document.hidden)) || pendingRead) return;
+  const session = token;
+  pendingRead = rpc('state');
+  try {
+    const next = await pendingRead;
+    if (session !== token) return;
+    const tracked = next.games.find(game => game.id === sessionStorage.getItem(viewedGameKey));
+    if (tracked?.status !== 'completed') {
+      const active = next.games.find(game => game.status === 'active');
+      if (active) sessionStorage.setItem(viewedGameKey,active.id);
+      else sessionStorage.removeItem(viewedGameKey);
+    }
+    trackFarkle(next.farkle_games);
+    routeLinkedGame(next);
+    if (page === 'Farkle' && !document.hidden) announceSavedHotDice(state?.farkle_games,next.farkle_games);
+    if (!state || JSON.stringify(next.games) !== JSON.stringify(state.games) || JSON.stringify(next.farkle_games) !== JSON.stringify(state.farkle_games)) updateAwards(next,state);
+    state = next;
+    byId('sync').textContent = 'Synced';
+    if (force || (!busy && content.dataset.editing !== 'true' && !content.querySelector('input:focus, select:focus'))) {
+      if (force || JSON.stringify(next) !== displayed) render();
+    }
+  } catch (error) {
+    if (session !== token) return;
+    if (error.message === 'Sign in required') {
+      clearSession();
+      notice('Your session ended. Please sign in again.');
+    } else {
+      byId('sync').textContent = 'Sync paused';
+      if (force) notice(error.message);
+    }
+  } finally {
+    pendingRead = undefined;
+  }
+}
+
+function field(label, name, type = 'text', attributes = '') {
+  return `<label>${label}<input name="${name}" type="${type}" ${attributes}></label>`;
+}
+const username = () => field('Username','username','text','required minlength="3" maxlength="24" autocomplete="username" autocapitalize="none"');
+const password = (label, mode, name = 'password') =>
+  field(label,name,'password',`required autocomplete="${mode}" ${mode === 'new-password' ? 'minlength="12" maxlength="72"' : ''}`);
+const contact = (me = {}) =>
+  field('Display name','name','text',`required maxlength="40" value="${escape(me.name)}"`) +
+  field('Email (optional)','email','email',`maxlength="254" value="${escape(me.email)}"`) +
+  field('Phone (optional)','phone','tel',`maxlength="40" value="${escape(me.phone)}"`);
+const actionButton = (label, action, more = '') =>
+  `<button type="button" class="secondary" data-action="${action}" ${more}>${label}</button>`;
+
+function auth() {
+  nav.innerHTML = [
+    ['login','Sign in'],['register','Join with invite'],['recover','Recover passphrase'],
+  ].map(([id,label]) => actionButton(label,'auth',`data-page="${id}" aria-current="${authPage === id}"`)).join('');
+  const label = { login:'Sign in',register:'Join with an invitation',recover:'Recover passphrase' }[authPage];
+  const inputs = authPage === 'login' ? password('Passphrase','current-password')
+    : authPage === 'register' ? '<p>Ask a site administrator for an invitation code.</p>' +
+      field('Invitation code','invite','text','required minlength="32" maxlength="32" autocapitalize="none" autocomplete="off" spellcheck="false"') +
+      contact() + password('Passphrase (12 characters minimum)','new-password')
+    : '<p>Ask a site administrator for a one-time recovery code.</p>' +
+      field('Recovery code','code','text','required minlength="32" maxlength="32" autocapitalize="none" autocomplete="off"') +
+      password('New passphrase','new-password');
+  content.innerHTML = `<section class="panel"><h2>${label}</h2><form data-action="${authPage}">
+    ${username()}${inputs}<button class="primary">${label}</button></form></section>`;
+}
+
+function roundStandings(game) {
+  const running = new Map(game.participants.map(player => [player.id, 0]));
+  const blitzes = new Map(running);
+  return game.rounds.filter(round => round.finalized_at).map(round => {
+    const points = new Map(round.scores.map(score => [score.participant_id, score.points]));
+    for (const [id, value] of points) running.set(id, running.get(id) + value);
+    const roundBlitzes = new Set(round.scores.filter(score => score.remaining === 0).map(score => score.participant_id));
+    for (const id of roundBlitzes) blitzes.set(id, blitzes.get(id) + 1);
+    const ranked = [...game.participants].sort((a,b) => running.get(b.id) - running.get(a.id));
+    const totals = new Map(running);
+    const leaders = ranked.filter(player => totals.get(player.id) === totals.get(ranked[0].id));
+    return { number:round.number, points, totals, ranked, leaders, roundBlitzes, blitzes:new Map(blitzes) };
+  });
+}
+
+const blitzCount = count => `${count} ${count === 1 ? 'Blitz' : 'Blitzes'}`;
+const signed = value => value > 0 ? `+${value}` : String(value);
+const leaderNames = leaders => escape(leaders.map(player => player.display_name).join(' & '));
+
+function accountAvatar(name, photo) {
+  const initials = name.trim().split(/\s+/).slice(0,2).map(word => [...word][0]).join('').toUpperCase();
+  return photo && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(photo)
+    ? `<img class="account-avatar" src="data:image/jpeg;base64,${escape(photo)}" alt="" width="28" height="28">`
+    : `<span class="account-avatar" aria-hidden="true">${escape(initials)}</span>`;
+}
+
+function playerProfileLink(id, name, showAvatar = false) {
+  const account = state.players.find(player => player.id === id && player.status === 'approved');
+  const label = `${showAvatar ? accountAvatar(name,account?.photo) : ''}${escape(name)}`;
+  return account
+    ? `<button type="button" class="profile-link" data-action="view_profile" data-id="${account.id}">${label}</button>`
+    : label;
+}
+
+function standings(game, last, final = false) {
+  const ranked = last?.ranked ?? game.participants;
+  const lead = last?.leaders[0];
+  let summary = 'Standings start after the first completed round.';
+  if (final && lead) {
+    summary = `${leaderNames(last.leaders)} ${last.leaders.length > 1 ? 'tied for the win' : 'won'}`;
+  } else if (lead) {
+    const margin = last.totals.get(lead.id) - last.totals.get(ranked[1].id);
+    summary = last.leaders.length > 1
+      ? `${leaderNames(last.leaders)} tied for the lead`
+      : `${escape(lead.display_name)} leads by ${margin} ${margin === 1 ? 'point' : 'points'}`;
+  }
+  return `<div class="standings"><div class="standings-heading"><h3>${final ? 'Final standings' : 'Current standings'}</h3><span class="target-score">Target score <strong>${game.target}</strong></span></div><p>${summary}${last ? ` · After round ${last.number}` : ''}</p>
+    <ul class="standings-grid">${ranked.map(player => {
+      const leading = last?.leaders.includes(player);
+      const tied = last?.leaders.length > 1;
+      const label = final ? (tied ? 'Co-winner' : 'Winner') : (tied ? 'Tied lead' : 'Leader');
+      return `<li class="${leading ? 'standing leading' : 'standing'}">
+        <div class="standing-name">${final ? playerProfileLink(player.player_id,player.display_name,true) : escape(player.display_name)}${leading ? ` <span class="lead-label">${label}</span>` : ''} ${deckMarker(player)}</div>
+        <strong class="standing-total">${last?.totals.get(player.id) ?? 0}</strong>
+        <span class="blitz-count">${blitzCount(last?.blitzes.get(player.id) ?? 0)}</span>
+        ${last ? `<span class="round-delta">${signed(last.points.get(player.id) ?? 0)} last round</span>` : ''}
+      </li>`;
+    }).join('')}</ul></div>`;
+}
+
+function rounds(game, results = roundStandings(game)) {
+  if (!results.length) return '';
+  return `<details><summary>Round-by-round standings</summary>${[...results].reverse().map(round => `<div class="round-result">
+    <h4>After round ${round.number}</h4>
+    <p>${leaderNames(round.leaders)} ${round.leaders.length === 1 ? 'leading' : 'tied for the lead'}</p>
+    <ul>${round.ranked.map(player => `<li>${playerProfileLink(player.player_id,player.display_name)} <strong>${round.totals.get(player.id)}</strong>
+      <span class="muted">(${signed(round.points.get(player.id) ?? 0)} this round)</span>${round.roundBlitzes.has(player.id) ? ' <span class="blitz-count">Blitz</span>' : ''}</li>`).join('')}</ul>
+    </div>`).join('')}</details>`;
+}
+
+function deckMarker(player) {
+  const color = deckColors[player.deck_color];
+  const symbol = deckSymbols[player.deck_symbol];
+  if (!color || !symbol) return '';
+  return `<span class="deck-marker" data-color="${player.deck_color}">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${symbol[1]}"/></svg>
+    <span>${color} ${symbol[0]}</span></span>`;
+}
+
+function gameDecks(game) {
+  return (game.deck_packs ?? ['green']).flatMap(pack => deckPacks[pack]?.decks ?? []);
+}
+
+function deckOptions(game, host) {
+  const editable = game.participants.filter(player => host || player.player_id === state.me.id);
+  if (!editable.length) return '';
+  const decks = gameDecks(game);
+  return `<details class="deck-options"><summary>Deck markers</summary><div class="grid">${editable.map(player => `
+    <form class="card" data-action="deck" data-game="${game.id}" data-player="${player.id}">
+      <h3>${escape(player.display_name)}</h3>
+      <fieldset><legend>Deck</legend>
+        <label class="check"><input type="radio" name="deck" value="" ${player.deck_color ? '' : 'checked'}> No marker</label>
+        ${decks.map(deck => {
+          const [color,symbol] = deck.split('-');
+          return `<label class="check"><input type="radio" name="deck" value="${deck}"
+            ${player.deck_color === color && player.deck_symbol === symbol ? 'checked' : ''}>
+            ${deckMarker({deck_color:color,deck_symbol:symbol})}</label>`;
+        }).join('')}
+      </fieldset>
+      <button>Save deck marker</button><span role="alert"></span>
+    </form>`).join('')}</div></details>`;
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined,{dateStyle:'medium'});
+const timeFormat = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+const localDay = new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'numeric',day:'numeric'});
+
+function gameTiming(game) {
+  const start = new Date(game.started_at);
+  if (!Number.isFinite(start.getTime())) return '';
+  const end = new Date(game.ended_at);
+  return `<p class="game-timing">
+    <time datetime="${escape(game.started_at)}">${dateFormat.format(start)}</time>
+    <span>Started <time datetime="${escape(game.started_at)}">${timeFormat.format(start)}</time></span>
+    ${game.ended_at && Number.isFinite(end.getTime()) ? `<span>Ended <time datetime="${escape(game.ended_at)}">
+      ${localDay.format(start) !== localDay.format(end) ? dateFormat.format(end) + ', ' : ''}${timeFormat.format(end)}</time></span>` : ''}
+  </p>`;
+}
+
+function playAgainButton(type,game) {
+  const games = type === 'blitz' ? state.games : state.farkle_games;
+  return games.some(item => item.status === 'active') ? '' :
+    actionButton('Play again','rematch',`data-game-type="${type}" data-id="${escape(game.id)}"`);
+}
+
+function fillRematchForm(form,game) {
+  if (form.dataset.action === 'farkle_start') {
+    const players = game.board.players;
+    form.elements.mode.value = game.board.mode ?? 'physical';
+    players.forEach((_,index) => {
+      const player = players[(index+1)%players.length];
+      const seat = form.elements['seat'+index];
+      seat.value = player.account_id ?? 'guest';
+      if (seat.selectedIndex < 0) seat.value = '';
+      form.elements['guest'+index].value = player.account_id ? '' : player.name;
+    });
+  } else {
+    for (const input of form.querySelectorAll('[name=players]')) {
+      input.checked = game.participants.some(player => player.player_id === input.value);
+    }
+    form.elements.guests.value = game.participants.filter(player => !player.player_id).map(player => player.display_name).join(', ');
+    form.elements.target.value = game.target;
+    form.elements.blitz_penalty.value = game.blitz_penalty ?? 2;
+    for (const input of form.querySelectorAll('[name=deck_packs]')) {
+      input.checked = (game.deck_packs ?? ['green']).includes(input.value);
+    }
+  }
+}
+
+function play() {
+  const finished = state.games.find(game => game.id === sessionStorage.getItem(viewedGameKey) && game.status === 'completed');
+  if (finished) {
+    const results = roundStandings(finished);
+    return `<section><h2>Game complete</h2>${gameTiming(finished)}${standings(finished,results.at(-1),true)}${rounds(finished,results)}
+      ${playAgainButton('blitz',finished)} ${resultShareButton('blitz',finished.id)} ${actionButton('Done','dismiss_result')}</section>`;
+  }
+  const game = state.games.find(game => game.status === 'active');
+  if (!game) {
+    const choices = state.players.filter(p => p.status === 'approved').map(p =>
+      `<label class="check"><input type="checkbox" name="players" value="${p.id}" ${p.id === state.me.id ? 'checked' : ''}>
+      ${escape(p.name)} <span class="muted">@${escape(p.username)}</span></label>`).join('');
+    return `<section><h2>New game</h2><form data-action="start"><fieldset><legend>Players</legend>${choices}</fieldset>
+      ${field('Guest names (comma separated)','guests','text','maxlength="326"')}
+      ${field('Winning score','target','number','required min="1" max="999" value="75"')}
+      <label>Points deducted per card left in the Blitz pile
+        <select name="blitz_penalty"><option value="2">2 points (standard deduction)</option><option value="1">1 point (house rule)</option></select>
+      </label>
+      <p class="scoring-note">Round scores have a minimum of 0 points.</p>
+      <fieldset><legend>Deck packs in play</legend>
+        ${Object.entries(deckPacks).map(([id,pack]) => `<label class="check"><input type="checkbox" name="deck_packs" value="${id}" ${id === 'green' ? 'checked' : ''}> ${pack.name}</label>`).join('')}
+      </fieldset>
+      <button class="primary">Start game</button></form></section>`;
+  }
+  const round = game.rounds.find(round => round.number === game.current_round);
+  const results = roundStandings(game);
+  const last = results.at(-1);
+  const host = game.host_id === state.me.id || state.me.admin;
+  const cards = game.participants.map(player => {
+    const score = round.scores.find(score => score.participant_id === player.id);
+    const id = `${game.id}/${round.number}/${player.id}`;
+    const draft = drafts.get(id);
+    const remaining = draft?.remaining ?? score?.remaining;
+    return `<article class="card score-card"><div class="score-player"><h3>${escape(player.display_name)}${player.player_id ? '' : ' <span class="pill">Guest</span>'} ${deckMarker(player)}</h3>
+      <p class="muted">${score ? `Round score submitted · ${signed(score.points)} points${score.remaining === 0 ? ' · Blitz' : ''}` : 'Waiting for score'}</p>
+      <p class="mobile-player-total">${last?.totals.get(player.id) ?? 0} pts · ${blitzCount(last?.blitzes.get(player.id) ?? 0)}</p></div>
+      ${host || player.player_id === state.me.id ? `<form data-action="score" data-draft="${id}" data-game="${game.id}" data-round="${round.number}" data-player="${player.id}">
+        <div class="cards">${field('Played','played','number',`required min="0" max="40" inputmode="numeric" value="${escape(draft?.played ?? score?.played)}"`)}
+        ${field('Left','remaining','number',`required min="0" max="10" inputmode="numeric" aria-label="Cards left" value="${escape(remaining)}" ${remaining != null && remaining !== '' && Number(remaining) === 0 ? 'class="blitz-zero"' : ''}`)}</div>
+        <button class="primary" aria-label="${score ? 'Update score' : 'Submit score'} for ${escape(player.display_name)}"><span class="score-full-label">${score ? 'Update score' : 'Submit score'}</span><span class="score-short-label">${score ? 'Update' : 'Submit'}</span></button><p class="score-error" role="alert"></p></form>` : ''}</article>`;
+  }).join('');
+  const ready = round.scores.length === game.participants.length;
+  return `<section class="active-game"><div class="round-header"><h2>Round ${round.number}</h2><p>${round.scores.length} of ${game.participants.length} scores submitted</p>
+    <p class="mobile-round-summary">Target ${game.target}${game.blitz_penalty === 1 ? ' · −1 per card left' : ''}${last ? ` · ${leaderNames(last.leaders)} ${last.leaders.length > 1 ? 'tied' : 'leads'} at ${last.totals.get(last.leaders[0].id)}` : ''}</p>
+    ${game.blitz_penalty ? `<p class="scoring-note desktop-scoring-note">−${game.blitz_penalty} per card left in the Blitz pile · 0-point minimum</p>` : ''}${gameTiming(game)}</div>
+    ${standings(game, last)}
+    ${ready ? '<p>Exactly one player must report zero cards left in their Blitz pile. Update the scores to finish the round.</p>' : ''}
+    <div class="actions game-share">${shareGameButton('blitz',game.id)}</div>
+    <div class="grid score-grid">${cards}</div>${rounds(game, results)}
+    ${deckOptions(game,host)}
+    ${host && round.number > 1 && !round.scores.length ? actionButton('Reopen previous round','reopen',`data-id="${game.id}"`) : ''}
+    ${game.host_id === state.me.id ? `<details class="game-controls"><summary>End game</summary>
+      <div class="game-end-options"><div>
+        <h3>Finish early</h3><p>${results.length ? 'Record the standings from completed rounds as the final result.' : 'Complete at least one round to record a final result.'}</p>
+        ${actionButton('Finish game early','finish',`data-id="${game.id}" ${results.length ? '' : 'disabled'}`)}
+      </div><div>
+        <h3>Cancel game</h3><p>Remove this game from play and exclude it from the leaderboard and game history.</p>
+        <form data-action="cancel" data-game="${game.id}">
+          ${password('Host passphrase','current-password')}
+          <button class="primary">Cancel game</button><span role="alert"></span>
+        </form>
+      </div></div>
+    </details>` : ''}</section>`;
+}
+
+function completedPlayerStats(games) {
+  const byPlayer = new Map();
+  for (const game of games) {
+    const results = roundStandings(game);
+    const final = results.at(-1);
+    if (!final) continue;
+    for (const player of game.participants) {
+      if (!player.player_id) continue;
+      const row = byPlayer.get(player.player_id) || {id:player.player_id,name:player.display_name,games:0,wins:0,points:0,blitzes:0,rounds:0,bestGame:-Infinity,bestRound:-Infinity,recent:[]};
+      const points = final.totals.get(player.id);
+      const blitzes = final.blitzes.get(player.id);
+      const won = final.leaders.includes(player);
+      row.games++;
+      row.wins += Number(won);
+      row.points += points;
+      row.blitzes += blitzes;
+      row.rounds += results.length;
+      row.bestGame = Math.max(row.bestGame,points);
+      for (const round of results) row.bestRound = Math.max(row.bestRound,round.points.get(player.id) ?? 0);
+      if (row.recent.length < 5) row.recent.push({ended:game.ended_at,points,blitzes,won});
+      byPlayer.set(player.player_id,row);
+    }
+  }
+  return byPlayer;
+}
+
+function history(leaderboard) {
+  const games = state.games.filter(game => game.status === 'completed');
+  if (!games.length) return `<section><h2>${leaderboard ? 'Blitz leaderboard' : 'Game history'}</h2><p>No completed games yet.</p></section>`;
+  if (!leaderboard) {
+    const active = state.games.some(game => game.status === 'active');
+    const entries = games.map(game => {
+      const results = roundStandings(game);
+      const last = results.at(-1);
+      const admin = state.me.admin || game.host_id === state.me.id;
+      return `<article class="card history-game">${gameTiming(game)}
+        ${standings(game,last,true)}${rounds(game,results)}
+        ${last ? resultShareButton('blitz',game.id) : ''}
+        ${admin ? `<div class="actions">
+          ${!active && last ? actionButton('Reopen final round','reopen',`data-id="${game.id}"`) : ''}
+          ${actionButton('Delete game','delete_game',`data-id="${game.id}"`)}
+        </div>` : ''}</article>`;
+    });
+    return `<section><h2>Game history</h2><div class="history-list">${entries.join('')}</div></section>`;
+  }
+  const stats = completedPlayerStats(games);
+  const rows = [...stats.values()].sort((a,b) => b.wins-a.wins || b.points-a.points || a.name.localeCompare(b.name)).slice(0,5);
+  return `<section><h2>Blitz leaderboard</h2><p>Registered players in completed games</p>
+    ${rows.length ? `<table><thead><tr><th>Player</th><th>Games</th><th>Wins</th><th>Win %</th><th>Points</th><th>Blitzes</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${playerProfileLink(r.id,r.name)}</td><td>${r.games}</td><td>${r.wins}</td><td>${Math.round(100*r.wins/r.games)}%</td><td>${r.points}</td><td>${r.blitzes}</td></tr>`).join('')}</tbody></table>`
+    : '<p>No registered players have completed a game.</p>'}</section>`;
+}
+
+async function loadProfilePhoto(file) {
+  if (!file?.size || file.size > 15 * 1024 * 1024 ||
+    !/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(file.type)) {
+    throw Error('Choose a supported image under 15 MB.');
+  }
+  const source = await new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(Error('Could not read that photo.'));
+    reader.readAsDataURL(file);
+  });
+  return decodeProfilePhoto(source);
+}
+
+async function decodeProfilePhoto(source) {
+  const image = new Image();
+  image.src = source;
+  try { await image.decode(); }
+  catch { throw Error('Could not open that photo. Try a JPEG or PNG.'); }
+  return image;
+}
+
+function drawProfilePhoto(canvas, edit, dx = 0, dy = 0) {
+  const {image,zoom} = edit;
+  const {naturalWidth,naturalHeight} = image;
+  const size = Math.min(naturalWidth,naturalHeight) / zoom;
+  const pixels = canvas.getBoundingClientRect().width || canvas.width;
+  const left = Math.max(0,Math.min(naturalWidth-size,edit.x-size/2-dx*size/pixels));
+  const top = Math.max(0,Math.min(naturalHeight-size,edit.y-size/2-dy*size/pixels));
+  edit.x = left + size/2;
+  edit.y = top + size/2;
+  const width = canvas.width;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0,0,width,width);
+  ctx.drawImage(image,left,top,size,size,0,0,width,width);
+}
+
+function saveProfileCrop(form) {
+  if (!photoEdits.get(form)?.image) throw Error('Choose a photo and wait for the preview.');
+  const canvas = form.querySelector('canvas');
+  for (const quality of [.8,.65,.5]) {
+    const photo = canvas.toDataURL('image/jpeg',quality).split(',')[1];
+    if (photo && photo.length <= 22000) return photo;
+  }
+  throw Error('Could not resize that photo. Try a smaller image.');
+}
+
+function profileStats(account) {
+  const games = state.games.filter(game => game.status === 'completed')
+    .sort((a,b) => new Date(b.ended_at) - new Date(a.ended_at));
+  const stats = completedPlayerStats(games).get(account.id);
+  if (!stats) return '<section class="panel"><h2>Blitz stats</h2><p>No completed games yet.</p></section>';
+  const metrics = [
+    ['Games',stats.games],['Wins',stats.wins],['Win rate',Math.round(100*stats.wins/stats.games)+'%'],
+    ['Rounds',stats.rounds],['Total points',stats.points],['Blitzes',stats.blitzes],
+    ['Average per game',(stats.points/stats.games).toFixed(1)],['Average per round',(stats.points/stats.rounds).toFixed(1)],
+    ['Best game',stats.bestGame],['Best round',stats.bestRound],
+  ];
+  return `<section class="panel"><h2>Blitz stats</h2><dl class="player-stats">
+    ${metrics.map(([label,value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}
+    </dl><h3>Recent games</h3><table class="recent-games">
+    <thead><tr><th>Date</th><th>Result</th><th>Points</th><th>Blitzes</th></tr></thead>
+    <tbody>${stats.recent.map(game => `<tr><td>${dateFormat.format(new Date(game.ended))}</td>
+      <td>${game.won ? 'Win' : 'Loss'}</td><td>${game.points}</td><td>${game.blitzes}</td></tr>`).join('')}</tbody>
+    </table></section>`;
+}
+
+function profile() {
+  const mine = !selectedProfile || selectedProfile === state.me.id;
+  const account = mine ? state.me : state.players.find(player => player.id === selectedProfile && player.status === 'approved');
+  const back = profileFrom ? actionButton('Back to '+profileFrom,'back_from_profile') : '';
+  if (!account) return `<section class="panel"><p>This player profile is unavailable.</p>${back}</section>`;
+  const heading = `<section class="panel"><h2>${accountAvatar(account.name,account.photo)}${escape(account.name)}</h2>
+    <p>@${escape(account.username)}</p>${back}</section>`;
+  const blitz = completedPlayerStats(state.games.filter(game => game.status === 'completed')).get(account.id);
+  const stats = profileAwards(account.id) + farkleProfileStats(account.id,blitz) + profileStats(account);
+  if (!mine) return heading + stats;
+  const others = state.players.filter(player => player.status === 'approved' && player.id !== account.id);
+  const directory = others.length ? `<section class="panel"><h2>Players</h2><ul class="player-directory">
+    ${others.map(player => `<li>${playerProfileLink(player.id,player.name,true)}</li>`).join('')}</ul></section>` : '';
+  return heading + stats + directory + editProfile();
+}
+
+function editProfile() {
+  const photo = state.me.photo && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(state.me.photo);
+  return `<section class="panel"><h2>Edit profile</h2>
+    <div class="profile-photo">
+      ${photo ? `<img src="data:image/jpeg;base64,${escape(state.me.photo)}" alt="Your profile photo" width="88" height="88">` : ''}
+      <form data-action="photo"><p class="scoring-note">Signed-in players can see your photo in game results.</p><label>Profile photo<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif"></label>
+        <div class="photo-crop" hidden>
+          <canvas width="128" height="128" tabindex="0" role="img" aria-label="Profile photo crop preview" aria-describedby="photo-position-help"></canvas>
+          <p id="photo-position-help" class="scoring-note">Drag the photo or use the arrow keys to position it.</p>
+          <label>Zoom <input type="range" name="zoom" min="1" max="3" step="0.05" value="1"></label>
+        </div>
+        <div class="actions"><button disabled>Save photo</button>${photo ? actionButton('Edit current photo','edit_photo') + actionButton('Remove photo','photo') : ''}</div><span role="alert"></span>
+      </form>
+    </div>
+    <form data-action="profile">
+    ${contact(state.me)}<button>Save profile</button></form></section>
+    <section class="panel"><h2>Change passphrase</h2><form data-action="password">
+    ${password('Current passphrase','current-password','old')}${password('New passphrase','new-password')}<button>Change passphrase</button></form></section>`;
+}
+
+function accounts() {
+  const users = state.players;
+  return `<section><h2>Player accounts</h2><div class="actions">${actionButton('Create invitation code','issue_invite')}</div>${users.length ? '' : '<p>No player accounts to manage.</p>'}
+    <div class="grid">${users.map(p => `<article class="card"><h3>${playerProfileLink(p.id,p.name,true)}</h3><p>@${escape(p.username)} · ${p.admin ? 'Site administrator' : escape(p.status)}</p>
+    ${p.admin ? '' : `<div class="actions">${p.status !== 'approved' ? actionButton('Approve','approve',`data-id="${p.id}" data-status="approved"`) : ''}
+    ${p.status !== 'disabled' ? actionButton('Disable','approve',`data-id="${p.id}" data-status="disabled"`) : ''}
+    ${p.status === 'approved' ? actionButton('Create recovery code','issue_code',`data-id="${p.id}"`) : ''}</div>`}</article>`).join('')}</div></section>`;
+}
+
+function leaderboard() {
+  return history(true) + farkleLeaderboard();
+}
+
+function render() {
+  content.dataset.editing = 'false';
+  if (!state) {
+    if (!token) auth();
+    else {
+      nav.innerHTML = actionButton('Sign out','logout');
+      content.innerHTML = '<section><p>Connecting to the game room…</p></section>';
+    }
+    return;
+  }
+  displayed = JSON.stringify(state);
+  const pages = ['Play','Farkle','Leaderboard','History','Profile'];
+  if (state.me.admin) pages.push('Accounts');
+  nav.innerHTML = pages.map(label => actionButton(label === 'Play' ? 'Blitz' : label,'page',`data-page="${label}" aria-current="${page === label}"`)).join('') + actionButton('Sign out','logout');
+  const farkleNav = ['Farkle','FarkleHistory','FarkleStats'].includes(page)
+    ? `<div class="actions farkle-nav">${actionButton('Farkle play','page','data-page="Farkle"')}${actionButton('Farkle history','page','data-page="FarkleHistory"')}${actionButton('Game stats','page','data-page="FarkleStats"')}</div>` : '';
+  content.innerHTML = farkleNav + ({Play:play,Farkle:farklePlay,FarkleHistory:farkleHistory,FarkleStats:farkleGameStats,Leaderboard:leaderboard,History:() => history(false),Profile:profile,Accounts:accounts})[page]();
+  const setup = content.querySelector('form[data-action=start],form[data-action=farkle_start]');
+  if (setup && rematches.has(setup.dataset.action)) fillRematchForm(setup,rematches.get(setup.dataset.action));
+}
+
+async function mutate(action, data, form) {
+  if (busy) return;
+  busy = true;
+  const button = form?.querySelector('button');
+  if (button) button.disabled = true;
+  notice('');
+  const formError = form?.querySelector('[role=alert]');
+  if (formError) formError.textContent = '';
+  try {
+    if (pendingRead) await pendingRead.catch(() => {});
+    if (action === 'photo') data = {photo:form ? saveProfileCrop(form) : null};
+    const result = await rpc(action,data);
+    rematches.delete(action);
+    if (form === passphraseForm) passphraseDialog.close();
+    if (action === 'login') {
+      token = result.token;
+      sessionStorage.setItem(storageKey,token);
+      page = 'Play';
+      await sync(true);
+    } else if (action === 'password' || action === 'logout') {
+      clearSession();
+      if (action === 'password') notice('Passphrase changed. Sign in again.');
+    } else if (action === 'register' || action === 'recover') {
+      authPage = 'login';
+      render();
+      notice(action === 'register' ? 'Account created. You can sign in now.' : 'Passphrase reset. You can now sign in.');
+    } else if (action === 'issue_invite') {
+      notice(`Share this invitation code privately. Multiple players can use it for 4 hours. ${result.code}`);
+    } else if (action === 'issue_code') {
+      notice(`Share this one-time code privately with the player. It expires in 24 hours. ${result.code}`);
+    } else {
+      if (form?.dataset.draft) drafts.delete(form.dataset.draft);
+      if (action === 'reopen') page = 'Play';
+      await sync(true);
+      if (byId('sync').textContent === 'Synced') {
+        const message = {photo:data.photo ? 'Profile photo saved.' : 'Profile photo removed.',deck:'Deck marker saved.',finish:'Game finished.',cancel:'Game cancelled.',delete_game:'Game deleted from History and the leaderboard.',farkle_delete:'Game deleted from History and the leaderboard.'}[action];
+        notice(message ?? (result.round_finalized ? 'Score saved. Round complete.' : 'Saved.'));
+      }
+    }
+  } catch (error) {
+    if (error.message === 'Sign in required') clearSession();
+    if (formError?.isConnected && (form !== passphraseForm || passphraseDialog.open)) {
+      formError.textContent = error.message;
+      if (action === 'cancel' || form === passphraseForm) {
+        form.elements.password.value = '';
+        form.elements.password.focus();
+      }
+    } else notice(error.message);
+  } finally {
+    if (button) button.disabled = false;
+    busy = false;
+  }
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[type=button][data-action]');
+  if (!button || busy) return;
+  const { action,id,status,version } = button.dataset;
+  if (action === 'share_game') {
+    shareGame(button.dataset.gameType,id);
+    return;
+  }
+  if (action === 'share_results') {
+    openShareResults(button.dataset.gameType,id);
+    return;
+  }
+  if (action === 'rematch') {
+    const blitz = button.dataset.gameType === 'blitz';
+    const games = blitz ? state.games : state.farkle_games;
+    const game = games.find(item => item.id === id && item.status === 'completed');
+    if (!game || games.some(item => item.status === 'active')) return;
+    rematches.set(blitz ? 'start' : 'farkle_start',game);
+    sessionStorage.removeItem(blitz ? viewedGameKey : farkleViewedKey);
+    page = blitz ? 'Play' : 'Farkle';
+    render();
+    return;
+  }
+  if (action === 'dismiss_farkle') {
+    sessionStorage.removeItem(farkleViewedKey);
+    trackFarkle(state.farkle_games);
+    render();
+    return;
+  }
+  if (action === 'farkle_preset') {
+    const field = button.closest('form').elements.points;
+    field.value = button.dataset.points;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    button.closest('details').open = false;
+    field.focus();
+    return;
+  }
+  if (action === 'farkle_finish' && !confirm('Finish this game using the banked scores? Unbanked points will be discarded.')) return;
+  if (action === 'farkle_undo' && !confirm('Undo the last action in this Farkle game?')) return;
+  if (action === 'view_profile') {
+    if (!state.players.some(player => player.id === id && player.status === 'approved')) return;
+    profileFrom = page;
+    selectedProfile = id;
+    page = 'Profile';
+    notice('');
+    render();
+    window.scrollTo(0,0);
+    return;
+  }
+  if (action === 'back_from_profile') {
+    page = profileFrom;
+    selectedProfile = undefined;
+    profileFrom = undefined;
+    render();
+    window.scrollTo(0,0);
+    return;
+  }
+  if (action === 'edit_photo') {
+    const form = button.closest('form');
+    const source = state.me.photo;
+    if (form && source) {
+      form.elements.file.value = '';
+      openPhotoEditor(form,() => decodeProfilePhoto('data:image/jpeg;base64,' + source));
+    }
+    return;
+  }
+  if (action === 'dismiss_result') {
+    const active = state.games.find(game => game.status === 'active');
+    if (active) sessionStorage.setItem(viewedGameKey,active.id);
+    else sessionStorage.removeItem(viewedGameKey);
+    notice('');
+    render();
+    return;
+  }
+  if (action === 'auth' || action === 'page') {
+    if (action === 'auth') authPage = button.dataset.page;
+    else {
+      page = button.dataset.page;
+      selectedProfile = undefined;
+      profileFrom = undefined;
+    }
+    notice('');
+    render();
+    return;
+  }
+  if (action === 'reopen' && !confirm('Reopen this round for score corrections?')) return;
+  if (action === 'finish' && !confirm('Finish now using completed rounds? Any scores in the current round will be discarded.')) return;
+  const data = {id,status,game:id,version};
+  if (Object.hasOwn(protectedActions,action)) {
+    pendingConfirmation = {action,data};
+    byId('confirm-passphrase-action').textContent = protectedActions[action] + '.';
+    passphraseForm.reset();
+    passphraseForm.querySelector('[role=alert]').textContent = '';
+    passphraseDialog.showModal();
+    return;
+  }
+  mutate(action,data);
+});
+async function openPhotoEditor(form, load) {
+  content.dataset.editing = 'true';
+
+  const edit = {zoom:1};
+  photoEdits.set(form,edit);
+  const error = form.querySelector('[role=alert]');
+  const save = form.querySelector('button[type=submit], button:not([type])');
+  const crop = form.querySelector('.photo-crop');
+  const zoom = form.elements.zoom;
+  crop.hidden = true;
+  save.disabled = true;
+  error.textContent = '';
+  zoom.value = '1';
+  if (!load) return;
+
+  try {
+    edit.image = await load();
+    if (!form.isConnected || photoEdits.get(form) !== edit) return;
+    edit.x = edit.image.naturalWidth/2;
+    edit.y = edit.image.naturalHeight/2;
+    crop.hidden = false;
+    drawProfilePhoto(crop.querySelector('canvas'),edit);
+    save.disabled = false;
+  } catch (problem) {
+    if (photoEdits.get(form) === edit) error.textContent = problem.message;
+  }
+}
+
+passphraseForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy || !pendingConfirmation) return;
+  const {action,data} = pendingConfirmation;
+  const password = passphraseForm.elements.password.value;
+  passphraseForm.elements.password.value = '';
+  mutate(action,{...data,password},passphraseForm);
+});
+byId('cancel-passphrase').addEventListener('click',() => {
+  if (!busy) passphraseDialog.close();
+});
+passphraseDialog.addEventListener('cancel',event => {
+  if (busy) event.preventDefault();
+});
+passphraseDialog.addEventListener('close',() => {
+  if (passphraseDialog.open) return;
+  pendingConfirmation = undefined;
+  passphraseForm.reset();
+});
+
+content.addEventListener('change', event => {
+  const input = event.target;
+  const virtual = input.closest('form[data-action="farkle_virtual_turn"]');
+  if (virtual && input.name === 'kept') {
+    updateVirtualSelection(virtual,input);
+    return;
+  }
+  const form = input.closest('form[data-action="photo"]');
+  if (!form || input.name !== 'file') return;
+  const file = input.files[0];
+  openPhotoEditor(form,file ? () => loadProfilePhoto(file) : null);
+});
+
+content.addEventListener('input', event => {
+  const form = event.target.closest('form');
+  if (!form) return;
+  if (!form.dataset.draft) content.dataset.editing = 'true';
+  if (form.dataset.action === 'photo' && event.target.name === 'zoom') {
+    const edit = photoEdits.get(form);
+    if (edit?.image) {
+      edit.zoom = event.target.valueAsNumber;
+      drawProfilePhoto(form.querySelector('canvas'),edit);
+    }
+  }
+  if (form.dataset.action === 'farkle_virtual_turn') return;
+  if (form.dataset.action === 'farkle_turn' && event.target.name === 'hot' && event.target.checked) {
+    celebrateHotDice('All six dice are available on the next roll.');
+  }
+  if (form.dataset.draft) {
+    drafts.set(form.dataset.draft,Object.fromEntries(new FormData(form)));
+    if (event.target.name === 'remaining') {
+      event.target.classList.toggle('blitz-zero',event.target.valueAsNumber === 0);
+    }
+  }
+});
+content.addEventListener('pointerdown', event => {
+  const canvas = event.target.closest('.photo-crop canvas');
+  if (!canvas || !event.isPrimary || event.button !== 0) return;
+  const edit = photoEdits.get(canvas.closest('form'));
+  if (!edit?.image) return;
+  edit.drag = {id:event.pointerId,x:event.clientX,y:event.clientY};
+  canvas.setPointerCapture(event.pointerId);
+});
+
+content.addEventListener('pointermove', event => {
+  const canvas = event.target.closest('.photo-crop canvas');
+  if (!canvas) return;
+  const edit = photoEdits.get(canvas.closest('form'));
+  if (!edit?.drag || edit.drag.id !== event.pointerId) return;
+  drawProfilePhoto(canvas,edit,event.clientX-edit.drag.x,event.clientY-edit.drag.y);
+  edit.drag.x = event.clientX;
+  edit.drag.y = event.clientY;
+});
+
+content.addEventListener('lostpointercapture', event => {
+  const canvas = event.target.closest('.photo-crop canvas');
+  const edit = canvas && photoEdits.get(canvas.closest('form'));
+  if (edit?.drag?.id === event.pointerId) delete edit.drag;
+});
+
+content.addEventListener('keydown', event => {
+  const canvas = event.target.closest('.photo-crop canvas');
+  const offset = {ArrowLeft:[-6,0],ArrowRight:[6,0],ArrowUp:[0,-6],ArrowDown:[0,6]}[event.key];
+  if (!canvas || !offset) return;
+  const edit = photoEdits.get(canvas.closest('form'));
+  if (!edit?.image) return;
+  event.preventDefault();
+  drawProfilePhoto(canvas,edit,...offset);
+});
+
+content.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  let action = form.dataset.action;
+  const values = new FormData(form);
+  const data = Object.fromEntries(values);
+  if (action === 'farkle_start') {
+    data.players = Array.from({length:8},(_,index) => data['seat'+index] === 'guest'
+      ? {name:data['guest'+index]} : {id:data['seat'+index]}).filter(player => player.id || player.name !== undefined && player.name !== null);
+    for (const key of Object.keys(data)) if (key.startsWith('seat') || key.startsWith('guest')) delete data[key];
+  }
+  if (action === 'farkle_virtual_turn') {
+    action = event.submitter?.value || '';
+    if (!['farkle_virtual_roll','farkle_virtual_continue','farkle_virtual_bank','farkle_virtual_bust'].includes(action)) return;
+    Object.assign(data,{game:form.dataset.game,version:form.dataset.version,kept:drafts.get(form.dataset.draft) ?? []});
+  }
+  if (action === 'farkle_turn') {
+    action = event.submitter?.value || 'farkle_roll';
+    data.game = form.dataset.game;
+    data.version = form.dataset.version;
+    data.hot = values.has('hot');
+  }
+  if (action === 'start') {
+    data.players = values.getAll('players').map(id => ({id}));
+    data.players.push(...data.guests.split(',').map(name => name.trim()).filter(Boolean).map(name => ({name})));
+    delete data.guests;
+    data.deck_packs = values.getAll('deck_packs');
+    const source = rematches.get('start');
+    if (source) {
+      const decks = gameDecks({deck_packs:data.deck_packs});
+      for (const player of data.players) {
+        const previous = source.participants.find(p => player.id ? p.player_id === player.id :
+          !p.player_id && p.display_name === player.name);
+        if (previous && decks.includes(previous.deck_color+'-'+previous.deck_symbol)) {
+          player.color = previous.deck_color;
+          player.symbol = previous.deck_symbol;
+        }
+      }
+    }
+  }
+  if (action === 'score') {
+    const {game,round,player} = form.dataset;
+    Object.assign(data,{game,round,player});
+  }
+  if (action === 'cancel' || action === 'deck') data.game = form.dataset.game;
+  if (action === 'deck') {
+    data.player = form.dataset.player;
+    [data.color,data.symbol] = (data.deck ?? '').split('-');
+    delete data.deck;
+  }
+  mutate(action,data,form);
+});
+render();
+sync(true);
+setInterval(() => sync(),3000);
+document.addEventListener('visibilitychange',() => sync());
+window.addEventListener('online',() => sync());
