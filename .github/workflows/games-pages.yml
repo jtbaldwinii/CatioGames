@@ -36,6 +36,8 @@ jobs:
         run: |
           grep -q 'farkle_add_points' site/farkle.js
           grep -q 'farkle_add_points' site/blitz.js
+          grep -q 'special-roll-buttons' site/farkle.js
+          grep -q 'special-roll-buttons' site/style.css
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
