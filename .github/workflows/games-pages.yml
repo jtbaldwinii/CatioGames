@@ -32,6 +32,10 @@ jobs:
           python3 scripts/build-games-pages.py site
           test -s site/version.json
           cat site/version.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify physical Farkle quick scoring is included
+        run: |
+          grep -q 'farkle_add_points' site/farkle.js
+          grep -q 'farkle_add_points' site/blitz.js
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
