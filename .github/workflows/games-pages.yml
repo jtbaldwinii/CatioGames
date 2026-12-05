@@ -39,6 +39,8 @@ jobs:
           grep -q 'special-roll-buttons' site/farkle.js
           grep -q 'special-roll-buttons' site/style.css
           grep -Fq 'players[0].score-player.score' site/farkle.js
+          grep -q 'score-deck-art' site/blitz.js
+          grep -q 'score-deck-art' site/style.css
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
