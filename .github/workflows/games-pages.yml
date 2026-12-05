@@ -43,6 +43,10 @@ jobs:
           grep -q 'score-deck-art' site/style.css
           grep -q 'blitz-standing-art' site/blitz.js
           grep -q 'blitz-standing-art' site/style.css
+      - name: Verify award descriptions
+        run: |
+          grep -Fq 'description:achievements[e.badge][1]' site/achievements.js
+          grep -Fq 'highlight.description' site/results-share.js
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
