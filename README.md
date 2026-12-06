@@ -20,3 +20,6 @@ Release: automatically select Flip 7 when seven number cards are chosen.
 
 
 Release: lock and visibly label game creator in all game rosters (source c8fec0c).
+
+
+Release: Flip 7 recommended player-count guidance in manual and online setup; online roadmap documented (source cb4d196).
