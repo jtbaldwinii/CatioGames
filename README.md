@@ -62,3 +62,6 @@ Release: longer named card reveals, slower opening deal, double-spin landing and
 
 
 Release: computer opponents for Flip 7 online test games, mixed strategies, automatic turns and readiness, solo and mixed tables.
+
+
+Release: Frosted Glass frozen player rows and four-tier color-coded bust risk indicators.
