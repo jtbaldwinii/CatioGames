@@ -9,3 +9,5 @@ Latest release: atomic Flip 7 score submission, reopened-round confirmations and
 Release: all Flip 7 score entry panels collapsed by default.
 
 Release: hide new Flip 7 game setup during active gameplay.
+
+Release: persistent Flip 7 game completion results for participating players.
