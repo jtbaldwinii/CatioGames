@@ -35,3 +35,6 @@ Release: prominent shared Flip 7 round and final scoring results, ending explana
 
 
 Release: muted action-card colors, shared event announcements and sticky personal hand with compact large-table layout (source b19e39e).
+
+
+Release: separate online play/history, categorized games, round scoring, rematch and persistent test designation (source 83a2a37).
