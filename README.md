@@ -44,3 +44,6 @@ Release: faster Flip 7 selected-game synchronization, single-flight polling, imm
 
 
 Release: color-coded online Flip 7 player status backgrounds.
+
+
+Release: horizontal player score headings and removal of Second Chance player background tint.
