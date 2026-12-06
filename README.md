@@ -5,3 +5,5 @@ The [CatioDutchBlitz repository](https://github.com/jtbaldwinii/CatioDutchBlitz)
 The shared build now includes Flip 7 and checks that every referenced JavaScript and CSS asset is present before publishing.
 
 Latest release: atomic Flip 7 score submission, reopened-round confirmations and compact saved entries (source 4f97d05).
+
+Release: all Flip 7 score entry panels collapsed by default.
