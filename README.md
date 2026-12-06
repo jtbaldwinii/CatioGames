@@ -59,3 +59,6 @@ Release: optional host-controlled shared risk assessment with next-card bust pro
 
 
 Release: longer named card reveals, slower opening deal, double-spin landing and icicle freeze treatment (source c6753a6).
+
+
+Release: computer opponents for Flip 7 online test games, mixed strategies, automatic turns and readiness, solo and mixed tables.
