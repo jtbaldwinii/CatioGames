@@ -53,3 +53,6 @@ Release: full-width horizontal Flip 7 scoreboard rows for all player counts.
 
 
 Release: animated card reveal and deal toward recipient, consistent hand column and card dimensions.
+
+
+Release: optional host-controlled shared risk assessment with next-card bust probability and rematch persistence.
