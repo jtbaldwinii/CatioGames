@@ -41,3 +41,6 @@ Release: separate online play/history, categorized games, round scoring, rematch
 
 
 Release: faster Flip 7 selected-game synchronization, single-flight polling, immediate control feedback, shorter announcements and latency diagnostics (source cceae34).
+
+
+Release: color-coded online Flip 7 player status backgrounds.
