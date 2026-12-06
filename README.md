@@ -15,3 +15,5 @@ Release: persistent Flip 7 game completion results for participating players.
 Release: display pending Flip 7 round points in green beside confirmed totals.
 
 Release: contrasting gold tentative Flip 7 points using external CSS.
+
+Release: automatically select Flip 7 when seven number cards are chosen.
