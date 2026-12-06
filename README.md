@@ -50,3 +50,6 @@ Release: horizontal player score headings and removal of Second Chance player ba
 
 
 Release: full-width horizontal Flip 7 scoreboard rows for all player counts.
+
+
+Release: animated card reveal and deal toward recipient, consistent hand column and card dimensions.
