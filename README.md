@@ -71,3 +71,6 @@ Release: computer-player personality labels on lobby and scoreboard, descriptive
 
 
 Release: eight named computer personalities with distinct gameplay strategies, CPU identification, and stronger Frosted Glass snowflake contrast.
+
+
+Release: compact Flip 7 scoreboard typography, CPU badges and lobby-only personality descriptions.
