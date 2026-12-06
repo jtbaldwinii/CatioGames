@@ -56,3 +56,6 @@ Release: animated card reveal and deal toward recipient, consistent hand column 
 
 
 Release: optional host-controlled shared risk assessment with next-card bust probability and rematch persistence.
+
+
+Release: longer named card reveals, slower opening deal, double-spin landing and icicle freeze treatment (source c6753a6).
