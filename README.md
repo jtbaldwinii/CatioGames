@@ -7,3 +7,5 @@ The shared build now includes Flip 7 and checks that every referenced JavaScript
 Latest release: atomic Flip 7 score submission, reopened-round confirmations and compact saved entries (source 4f97d05).
 
 Release: all Flip 7 score entry panels collapsed by default.
+
+Release: hide new Flip 7 game setup during active gameplay.
