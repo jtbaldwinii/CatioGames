@@ -47,3 +47,6 @@ Release: color-coded online Flip 7 player status backgrounds.
 
 
 Release: horizontal player score headings and removal of Second Chance player background tint.
+
+
+Release: full-width horizontal Flip 7 scoreboard rows for all player counts.
