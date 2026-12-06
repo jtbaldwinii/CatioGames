@@ -68,3 +68,6 @@ Release: Frosted Glass frozen player rows and four-tier color-coded bust risk in
 
 
 Release: computer-player personality labels on lobby and scoreboard, descriptive strategy options.
+
+
+Release: eight named computer personalities with distinct gameplay strategies, CPU identification, and stronger Frosted Glass snowflake contrast.
