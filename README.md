@@ -17,3 +17,6 @@ Release: display pending Flip 7 round points in green beside confirmed totals.
 Release: contrasting gold tentative Flip 7 points using external CSS.
 
 Release: automatically select Flip 7 when seven number cards are chosen.
+
+
+Release: lock and visibly label game creator in all game rosters (source c8fec0c).
