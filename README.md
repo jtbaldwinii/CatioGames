@@ -65,3 +65,6 @@ Release: computer opponents for Flip 7 online test games, mixed strategies, auto
 
 
 Release: Frosted Glass frozen player rows and four-tier color-coded bust risk indicators.
+
+
+Release: computer-player personality labels on lobby and scoreboard, descriptive strategy options.
