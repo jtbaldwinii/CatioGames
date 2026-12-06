@@ -38,3 +38,6 @@ Release: muted action-card colors, shared event announcements and sticky persona
 
 
 Release: separate online play/history, categorized games, round scoring, rematch and persistent test designation (source 83a2a37).
+
+
+Release: faster Flip 7 selected-game synchronization, single-flight polling, immediate control feedback, shorter announcements and latency diagnostics (source cceae34).
