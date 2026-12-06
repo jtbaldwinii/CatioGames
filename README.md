@@ -32,3 +32,6 @@ Release: highlight duplicate number cards in red and label busts (source 5087e41
 
 
 Release: prominent shared Flip 7 round and final scoring results, ending explanation and winner announcement.
+
+
+Release: muted action-card colors, shared event announcements and sticky personal hand with compact large-table layout (source b19e39e).
