@@ -29,3 +29,6 @@ Release: sort online Flip 7 player hands numerically and improve move submission
 
 
 Release: highlight duplicate number cards in red and label busts (source 5087e41).
+
+
+Release: prominent shared Flip 7 round and final scoring results, ending explanation and winner announcement.
