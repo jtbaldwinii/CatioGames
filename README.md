@@ -23,3 +23,6 @@ Release: lock and visibly label game creator in all game rosters (source c8fec0c
 
 
 Release: Flip 7 recommended player-count guidance in manual and online setup; online roadmap documented (source cb4d196).
+
+
+Release: sort online Flip 7 player hands numerically and improve move submission feedback (source a0c13f9).
