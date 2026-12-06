@@ -26,3 +26,6 @@ Release: Flip 7 recommended player-count guidance in manual and online setup; on
 
 
 Release: sort online Flip 7 player hands numerically and improve move submission feedback (source a0c13f9).
+
+
+Release: highlight duplicate number cards in red and label busts (source 5087e41).
