@@ -74,3 +74,6 @@ Release: eight named computer personalities with distinct gameplay strategies, C
 
 
 Release: compact Flip 7 scoreboard typography, CPU badges and lobby-only personality descriptions.
+
+
+Release: defer Flip 7 decision controls and round results until card reveals, landing animations and major announcements finish (source 0d90fa2).
