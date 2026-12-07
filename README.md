@@ -80,3 +80,6 @@ Release: defer Flip 7 decision controls and round results until card reveals, la
 
 
 Release: face-down scoreboard cards reveal on landing flip; staged visible hand and pending score.
+
+
+Release: automatic Hot Dice checkbox selection for Farkle special-roll presets consuming all six dice.
