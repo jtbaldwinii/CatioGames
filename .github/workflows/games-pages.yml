@@ -59,6 +59,13 @@ jobs:
           node --check site/flip7-online.js
           grep -Fq 'flip7-online.js' site/index.html
           grep -Fq 'Flip7Online:onlinePlay' site/blitz.js
+      - name: Verify active table lobby
+        run: |
+          node --test tests/tables.test.cjs
+          node --check site/tables.js
+          test -s site/tables.css
+          grep -Fq 'tables.js' site/index.html
+          grep -Fq 'tables.css' site/index.html
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
